@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>UAE Yield Finder</title>
+    <style>
+      .sortable-head {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .sort-button {
+        width: 24px;
+        height: 24px;
+        display: inline-grid;
+        place-items: center;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: #66736e;
+        cursor: pointer;
+      }
+
+      .sort-button:hover,
+      .sort-button.active {
+        background: #eef4f1;
+        color: #32403b;
+      }
+
+      .sort-arrow.flipped {
+        transform: rotate(180deg);
+      }
+
+      .header-controls {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .filter-button {
+        width: 24px;
+        height: 24px;
+        display: inline-grid;
+        place-items: center;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: #66736e;
+        cursor: pointer;
+      }
+
+      .filter-button:hover,
+      .filter-button.active {
+        background: #eef4f1;
+        color: #32403b;
+      }
+
+      .filter-popover {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        z-index: 30;
+        width: 178px;
+        min-height: 38px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px;
+        border: 1px solid #c7d3cd;
+        border-radius: 8px;
+        background: #fff;
+        box-shadow: 0 14px 28px rgba(20, 33, 30, 0.14);
+      }
+
+      .filter-popover[hidden] {
+        display: none;
+      }
+
+      .filter-popover select,
+      .filter-popover input {
+        min-width: 0;
+        width: 100%;
+        height: 28px;
+        padding: 0 8px;
+        border: 1px solid #d9e4df;
+        border-radius: 6px;
+        color: #14211e;
+        background: #fff;
+        font-size: 12px;
+      }
+
+      .filter-popover select {
+        padding-right: 24px;
+      }
+
+      .filter-clear-button {
+        width: 28px;
+        height: 28px;
+        flex: 0 0 auto;
+        display: inline-grid;
+        place-items: center;
+        border: 0;
+        border-radius: 6px;
+        color: #65726d;
+        background: #f2f6f4;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      if (window.location.protocol === 'file:') {
+        window.location.replace('http://127.0.0.1:4007/');
+      }
+    </script>
+    <script>
+      (() => {
+        if (document.querySelector('.filter-button')) return;
+
+        const columns = [
+          { key: 'rank', label: 'Rank', defaultDirection: 'asc' },
+          { key: 'project', label: 'Property / Project', defaultDirection: 'asc' },
+          { key: 'community', label: 'Community', defaultDirection: 'asc' },
+          { key: 'type', label: 'Type', defaultDirection: 'asc' },
+          { key: 'size', label: 'Size (sqft)', defaultDirection: 'desc' },
+          { key: 'price', label: 'Price (AED)', defaultDirection: 'desc' },
+          { key: 'rent', label: 'Exp. Rent (AED/yr)', defaultDirection: 'desc' },
+          { key: 'yield', label: 'Net Yield', defaultDirection: 'desc' },
+          { key: 'financing', label: 'Financing', defaultDirection: 'asc' },
+          { key: 'confidence', label: 'Confidence / Status', defaultDirection: 'desc' }
+        ];
+        const sortState = { field: 'confidence', direction: 'desc' };
+        const filters = {};
+
+        const textFor = (row, selector) => row.querySelector(selector)?.textContent || '';
+        const numericFor = (row, selector) => Number(textFor(row, selector).replace(/[^\d]/g, '')) || 0;
+        const percentFor = (row, selector) => Number(textFor(row, selector).match(/(\d+(?:\.\d+)?)%/)?.[1] || 0);
+        const valueFor = (row, field, index) => {
+          switch (field) {
+            case 'rank':
+              return Number(row.dataset.originalIndex || index) + 1;
+            case 'project':
+              return textFor(row, '[data-label="Property / Project"]');
+            case 'community':
+              return textFor(row, '[data-label="Community"]');
+            case 'type':
+              return textFor(row, '[data-label="Type"]');
+            case 'size':
+              return numericFor(row, '[data-label="Size (sqft)"]');
+            case 'price':
+              return numericFor(row, '[data-label="Price (AED)"]');
+            case 'rent':
+              return numericFor(row, '[data-label="Exp. Rent (AED/yr)"]');
+            case 'yield':
+              return percentFor(row, '[data-label="Net Yield"]');
+            case 'financing':
+              return textFor(row, '[data-label="Financing"]');
+            case 'confidence':
+              return percentFor(row, '[data-label="Confidence / Status"]');
+            default:
+              return '';
+          }
+        };
+        const normalize = (value) => String(value).trim().toLowerCase();
+        const updateBadges = (rows) => {
+          rows.forEach((row, index) => {
+            const badge = row.querySelector('.rank-badge');
+            if (badge) {
+              badge.className = `rank-badge ${index === 0 ? 'rank-tone-1' : index === 1 ? 'rank-tone-2' : index === 2 ? 'rank-tone-3' : 'rank-tone-4'}`;
+              badge.textContent = String(index + 1);
+            }
+          });
+        };
+        const removeLegacyFilters = () => {
+          document.querySelectorAll('.section-panel').forEach((section) => {
+            if (section.querySelector('.filter-row')) section.remove();
+          });
+        };
+        const applyState = () => {
+          const tablePanel = document.querySelector('.table-panel');
+          if (!tablePanel) return;
+          const tbody = tablePanel.querySelector('tbody');
+          if (!tbody) return;
+          const rows = [...tbody.querySelectorAll(':scope > tr')];
+          rows.forEach((row, index) => {
+            if (!row.dataset.originalIndex) row.dataset.originalIndex = String(index);
+          });
+          const visibleRows = rows.filter((row) => {
+            const originalIndex = Number(row.dataset.originalIndex || 0);
+            return columns.every((column) => {
+              const filterValue = normalize(filters[column.key] || '');
+              if (!filterValue) return true;
+              return normalize(valueFor(row, column.key, originalIndex)).includes(filterValue);
+            });
+          });
+          const direction = sortState.direction === 'asc' ? 1 : -1;
+          visibleRows.sort((a, b) => {
+            const idxA = Number(a.dataset.originalIndex || 0);
+            const idxB = Number(b.dataset.originalIndex || 0);
+            const valueA = valueFor(a, sortState.field, idxA);
+            const valueB = valueFor(b, sortState.field, idxB);
+            if (typeof valueA === 'number' || typeof valueB === 'number') {
+              return ((Number(valueA) || 0) - (Number(valueB) || 0)) * direction || idxA - idxB;
+            }
+            return normalize(valueA).localeCompare(normalize(valueB), undefined, { numeric: true, sensitivity: 'base' }) * direction || idxA - idxB;
+          });
+          rows.forEach((row) => {
+            row.hidden = true;
+          });
+          visibleRows.forEach((row) => {
+            row.hidden = false;
+            tbody.appendChild(row);
+          });
+          updateBadges(visibleRows);
+          const footerCount = tablePanel.querySelector('.table-footer > span');
+          if (footerCount) {
+            footerCount.textContent = `Showing 1 to ${visibleRows.length} of ${visibleRows.length} results`;
+          }
+          [...tablePanel.querySelectorAll('thead th')].forEach((header, idx) => {
+            const key = columns[idx]?.key;
+            const sortButton = header.querySelector('.sort-button');
+            const filterButton = header.querySelector('.filter-button');
+            if (sortButton && key) {
+              sortButton.classList.toggle('active', sortState.field === key);
+              const icon = sortButton.querySelector('svg');
+              if (icon) icon.classList.toggle('flipped', sortState.field === key && sortState.direction === 'desc');
+            }
+            if (filterButton && key) filterButton.classList.toggle('active', Boolean(filters[key]));
+          });
+        };
+        const mount = () => {
+          removeLegacyFilters();
+          const tablePanel = document.querySelector('.table-panel');
+          if (!tablePanel) return false;
+          const initialRows = [...tablePanel.querySelectorAll('tbody > tr')];
+          const headerCells = [...tablePanel.querySelectorAll('thead th')];
+          if (!headerCells.length || headerCells.some((cell) => cell.querySelector('.sort-button'))) return false;
+          headerCells.forEach((headerCell, index) => {
+            const column = columns[index];
+            if (!column) return;
+            headerCell.textContent = '';
+            const wrapper = document.createElement('div');
+            wrapper.className = 'sortable-head';
+            const title = document.createElement('span');
+            title.textContent = column.label;
+            wrapper.appendChild(title);
+            const controls = document.createElement('div');
+            controls.className = 'header-controls';
+            const filterButton = document.createElement('button');
+            filterButton.type = 'button';
+            filterButton.className = 'filter-button';
+            filterButton.setAttribute('aria-label', `Filter by ${column.label}`);
+            filterButton.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M2.5 3.25h11L9.5 8v3.2l-3 1.55V8L2.5 3.25z"/></svg>';
+            const popover = document.createElement('div');
+            popover.className = 'filter-popover';
+            popover.hidden = true;
+            const select = document.createElement('select');
+            select.setAttribute('aria-label', `Filter ${column.label}`);
+            const optionValues = [...new Set(
+              initialRows
+                .map((row, rowIndex) => String(valueFor(row, column.key, rowIndex)).trim())
+                .filter(Boolean)
+            )].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+            const allOption = document.createElement('option');
+            allOption.value = '';
+            allOption.textContent = 'All values';
+            select.appendChild(allOption);
+            optionValues.forEach((optionValue) => {
+              const option = document.createElement('option');
+              option.value = optionValue;
+              option.textContent = optionValue;
+              select.appendChild(option);
+            });
+            select.value = filters[column.key] || '';
+            select.addEventListener('change', () => {
+              if (select.value) filters[column.key] = select.value;
+              else delete filters[column.key];
+              applyState();
+              popover.hidden = true;
+              filterButton.focus();
+            });
+            const clearButton = document.createElement('button');
+            clearButton.type = 'button';
+            clearButton.className = 'filter-clear-button';
+            clearButton.setAttribute('aria-label', `Clear ${column.label} filter`);
+            clearButton.textContent = 'x';
+            clearButton.addEventListener('click', () => {
+              select.value = '';
+              delete filters[column.key];
+              applyState();
+              select.focus();
+            });
+            popover.appendChild(select);
+            popover.appendChild(clearButton);
+            filterButton.addEventListener('click', (event) => {
+              event.stopPropagation();
+              const shouldOpen = popover.hidden;
+              document.querySelectorAll('.filter-popover').forEach((node) => {
+                node.hidden = true;
+              });
+              select.value = filters[column.key] || '';
+              popover.hidden = !shouldOpen;
+              if (shouldOpen) select.focus();
+            });
+            const sortButton = document.createElement('button');
+            sortButton.type = 'button';
+            sortButton.className = 'sort-button';
+            sortButton.setAttribute('aria-label', `Sort by ${column.label}`);
+            sortButton.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" class="sort-arrow"><path fill="currentColor" d="m4 6 4 4 4-4z"/></svg>';
+            sortButton.addEventListener('click', () => {
+              if (sortState.field === column.key) {
+                sortState.direction = sortState.direction === 'asc' ? 'desc' : 'asc';
+              } else {
+                sortState.field = column.key;
+                sortState.direction = column.defaultDirection;
+              }
+              applyState();
+            });
+            controls.appendChild(filterButton);
+            controls.appendChild(sortButton);
+            wrapper.appendChild(controls);
+            wrapper.appendChild(popover);
+            headerCell.appendChild(wrapper);
+          });
+          applyState();
+          return true;
+        };
+        if (!mount()) {
+          const observer = new MutationObserver(() => {
+            removeLegacyFilters();
+            if (mount()) observer.disconnect();
+          });
+          observer.observe(document.documentElement, { childList: true, subtree: true });
+          const poll = setInterval(() => {
+            removeLegacyFilters();
+            if (mount()) {
+              clearInterval(poll);
+              observer.disconnect();
+            }
+          }, 250);
+          window.addEventListener(
+            'load',
+            () => {
+              removeLegacyFilters();
+              if (mount()) {
+                clearInterval(poll);
+                observer.disconnect();
+              }
+            },
+            { once: true }
+          );
+        }
+      })();
+    </script>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
